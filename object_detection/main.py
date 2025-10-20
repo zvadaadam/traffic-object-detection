@@ -21,27 +21,37 @@ def main_train(config: ConfigReader):
     darknet = DarkNet19(config)
     model = YOLO(darknet, config)
 
+    # Optimize GPU configuration for maximum performance
     tf_config = tf.ConfigProto()
-    tf_config.gpu_options.allow_growth = True
+    tf_config.gpu_options.allow_growth = True  # Dynamically allocate GPU memory as needed
     #tf_config.gpu_options.per_process_gpu_memory_fraction = 0.4
+
+    # Enable XLA (Accelerated Linear Algebra) JIT compilation for faster execution
+    # This can provide 10-30% speedup by fusing operations
+    tf_config.graph_options.optimizer_options.global_jit_level = tf.OptimizerOptions.ON_1
+
+    # Optimize thread settings for data pipeline parallelism
+    tf_config.intra_op_parallelism_threads = 0  # Let TF auto-tune
+    tf_config.inter_op_parallelism_threads = 0  # Let TF auto-tune
 
     with tf.Session(config=tf_config) as session:
 
         #session = tf_debug.TensorBoardDebugWrapperSession(session, 'prga-004810.rad.int.avast.com:6064', send_traceback_and_source_code=False)
 
-        # add additional options to trace the session execution
-        options = tf.RunOptions(trace_level=tf.RunOptions.FULL_TRACE)
-        run_metadata = tf.RunMetadata()
+        # Profiling disabled by default for better performance
+        # Set enable_profiling=True only for debugging/profiling
+        enable_profiling = False
 
-        trainer = ObjectTrainer(session, model, dataset, config, options, run_metadata)
+        trainer = ObjectTrainer(session, model, dataset, config, enable_profiling=enable_profiling)
 
         trainer.train()
 
-        # Create the Timeline object, and write it to a json file
-        fetched_timeline = timeline.Timeline(run_metadata.step_stats)
-        chrome_trace = fetched_timeline.generate_chrome_trace_format()
-        with open('timeline_01.json', 'w') as f:
-            f.write(chrome_trace)
+        # Create timeline only if profiling was enabled
+        if enable_profiling and trainer.run_metadata:
+            fetched_timeline = timeline.Timeline(trainer.run_metadata.step_stats)
+            chrome_trace = fetched_timeline.generate_chrome_trace_format()
+            with open('timeline_01.json', 'w') as f:
+                f.write(chrome_trace)
 
 
 if __name__ == '__main__':

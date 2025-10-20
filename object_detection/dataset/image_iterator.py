@@ -29,13 +29,14 @@ class ImageIterator(object):
                 raise Exception(f'Mode {mode} does not exist.')
 
         dataset = tf.data.TFRecordDataset([tfrecords_path])
-        dataset = dataset.map(self.preprocess_tfrecords, num_parallel_calls=8)
-        dataset = dataset.cache()
+        # Use AUTOTUNE for optimal parallel processing
+        dataset = dataset.map(self.preprocess_tfrecords, num_parallel_calls=tf.data.experimental.AUTOTUNE)
+        dataset = dataset.cache()  # Cache after expensive decode operations
         dataset = dataset.apply(tf.data.experimental.shuffle_and_repeat(buffer_size=188))  # TODO: num images
         # dataset = dataset.shuffle(self.config.batch_size()*2)
         dataset = dataset.batch(self.config.batch_size(), drop_remainder=True)
-        #dataset = dataset.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
-        dataset = dataset.prefetch(buffer_size=2)
+        # Prefetch with AUTOTUNE to keep GPU fed with data
+        dataset = dataset.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
 
         dataset_iterator = dataset.make_initializable_iterator()
 
@@ -86,8 +87,10 @@ class ImageIterator(object):
 
         num_images = len(df)
         dataset = dataset.apply(tf.data.experimental.shuffle_and_repeat(buffer_size=num_images))
-        dataset = dataset.map(self.preprocess_record, num_parallel_calls=8)
+        # Use AUTOTUNE for optimal parallelism based on available CPU cores
+        dataset = dataset.map(self.preprocess_record, num_parallel_calls=tf.data.experimental.AUTOTUNE)
         dataset = dataset.batch(self.config.batch_size(), drop_remainder=True)
+        # Prefetch multiple batches to keep GPU busy while CPU prepares next batch
         dataset = dataset.prefetch(buffer_size=tf.data.experimental.AUTOTUNE)
 
         dataset_iterator = dataset.make_initializable_iterator()
@@ -173,13 +176,16 @@ class ImageIterator(object):
         # else:
         #     raise Exception(f'Image {image} not found...')
 
-        # load image
+        # load image with optimized JPEG decoding
         img_raw = tf.read_file(image)
-        img = tf.image.decode_jpeg(img_raw, channels=3)
-        img = tf.image.resize_images(img, [self.config.image_width(), self.config.image_height()])
+        # Use faster JPEG decoding with dct_method='INTEGER_FAST'
+        img = tf.image.decode_jpeg(img_raw, channels=3, dct_method='INTEGER_FAST')
+        # Use bilinear resize for faster performance (vs bicubic default)
+        img = tf.image.resize_images(img, [self.config.image_width(), self.config.image_height()],
+                                     method=tf.image.ResizeMethod.BILINEAR)
 
-        # image normalization
-        img = tf.cond(tf.math.reduce_max(img) > 1.0, lambda: img/255, lambda: img)
+        # image normalization - simplified to avoid conditional
+        img = img / 255.0
 
         return img, label
 

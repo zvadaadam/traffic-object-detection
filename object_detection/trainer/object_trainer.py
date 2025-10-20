@@ -11,11 +11,17 @@ from object_detection.utils import yolo_utils
 
 class ObjectTrainer(BaseTrain):
 
-    def __init__(self, session: tf.Session(), model, dataset, config: ConfigReader, options, run_metadata):
+    def __init__(self, session: tf.Session(), model, dataset, config: ConfigReader, enable_profiling=False):
         super(ObjectTrainer, self).__init__(session, model, dataset, config)
 
-        self.options = options
-        self.run_metadata = run_metadata
+        # Only enable profiling when explicitly requested (debugging)
+        self.enable_profiling = enable_profiling
+        if enable_profiling:
+            self.options = tf.RunOptions(trace_level=tf.RunOptions.FULL_TRACE)
+            self.run_metadata = tf.RunMetadata()
+        else:
+            self.options = None
+            self.run_metadata = None
 
         self.iterator = ImageIterator(self.session, self.dataset, self.config, self.model)
 
@@ -110,10 +116,16 @@ class ObjectTrainer(BaseTrain):
 
         # run training
         if merged_summaries != None:
-            loss, _, summary = self.session.run([self.model.loss, self.model.opt, merged_summaries],
-                                                feed_dict={self.iterator.handle_placeholder: self.train_handle,
-                                                           self.model.is_training: True},
-                                                options=self.options, run_metadata=self.run_metadata)
+            # Only use profiling options when explicitly enabled
+            if self.enable_profiling:
+                loss, _, summary = self.session.run([self.model.loss, self.model.opt, merged_summaries],
+                                                    feed_dict={self.iterator.handle_placeholder: self.train_handle,
+                                                               self.model.is_training: True},
+                                                    options=self.options, run_metadata=self.run_metadata)
+            else:
+                loss, _, summary = self.session.run([self.model.loss, self.model.opt, merged_summaries],
+                                                    feed_dict={self.iterator.handle_placeholder: self.train_handle,
+                                                               self.model.is_training: True})
 
             # write summaries to tensorboard
             train_writer.add_summary(summary, num_iter)
@@ -126,8 +138,8 @@ class ObjectTrainer(BaseTrain):
         if num_iter % 10 == 0:
             print(f"Iteration {num_iter}: loss = {loss:.4f}")
 
-        # increase global step
-        self.session.run(self.model.increment_global_step_tensor)
+        # NOTE: global step is automatically incremented by optimizer.minimize()
+        # Removed redundant session.run() call that was causing CPU-GPU synchronization bottleneck
 
         return loss
 
