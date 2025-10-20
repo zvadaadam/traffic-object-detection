@@ -122,7 +122,9 @@ class ObjectTrainer(BaseTrain):
                                        feed_dict={self.iterator.handle_placeholder: self.train_handle,
                                                   self.model.is_training: True})
 
-        print(loss)
+        # Log loss every 10 iterations to reduce overhead
+        if num_iter % 10 == 0:
+            print(f"Iteration {num_iter}: loss = {loss:.4f}")
 
         # increase global step
         self.session.run(self.model.increment_global_step_tensor)

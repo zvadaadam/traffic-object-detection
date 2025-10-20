@@ -108,13 +108,20 @@ class YOLO(ModelBase):
 
         stabel_lr_epoches = 80
 
-        # self.learning_rate = tf.cond(
-        #     tf.math.greater(tf.constant(stabel_lr_epoches * self.config.batch_size() * self.config.num_iterations()), self.global_step_tensor),
-        #             lambda: tf.constant(start_learning_rate),
-        #             lambda: tf.train.polynomial_decay(start_learning_rate, self.global_step_tensor - tf.constant(300), 50, 0.0000001))
+        # Learning rate schedule: keep stable for initial epochs, then decay
+        stable_steps = stabel_lr_epoches * self.config.num_iterations()
 
-
-        self.learning_rate = tf.constant(start_learning_rate)
+        self.learning_rate = tf.cond(
+            tf.math.greater(tf.constant(stable_steps), self.global_step_tensor),
+            lambda: tf.constant(start_learning_rate),
+            lambda: tf.train.exponential_decay(
+                start_learning_rate,
+                self.global_step_tensor - stable_steps,
+                decay_steps=self.config.num_iterations() * 5,  # decay every 5 epochs
+                decay_rate=0.9,  # 10% decay
+                staircase=True
+            )
+        )
 
         tf.summary.scalar('learning_rate', self.learning_rate)
 
@@ -216,7 +223,7 @@ class YOLO(ModelBase):
 
             # NOT DETECTED OBJECT - punish bad detection
             #no_objects_loss = mask_noobj * tf.square(confidence_label - (confidence_pred * bad_object_detections)) * lambda_noobj
-            no_objects_loss = mask_noobj * tf.square(confidence_label - confidence_pred) * bad_object_detections * lambda_noobj
+            no_objects_loss = mask_noobj * tf.square(confidence_label - confidence_pred) * bad_object_detections
 
             loss_noobj = tf.reduce_sum(no_objects_loss, axis=[1, 2, 3, 4]) * lambda_noobj
             loss_noobj = tf.reduce_mean(loss_noobj)
