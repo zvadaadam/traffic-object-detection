@@ -108,18 +108,26 @@ class YOLO(ModelBase):
 
         stabel_lr_epoches = 80
 
-        # Learning rate schedule: keep stable for initial epochs, then decay
+        # Learning rate warmup for first 1000 steps to prevent early instability
+        warmup_steps = 1000
+        warmup_lr = start_learning_rate * tf.cast(self.global_step_tensor, tf.float32) / warmup_steps
+
+        # Learning rate schedule: warmup -> stable -> decay
         stable_steps = stabel_lr_epoches * self.config.num_iterations()
 
         self.learning_rate = tf.cond(
-            tf.math.greater(tf.constant(stable_steps), self.global_step_tensor),
-            lambda: tf.constant(start_learning_rate),
-            lambda: tf.train.exponential_decay(
-                start_learning_rate,
-                self.global_step_tensor - stable_steps,
-                decay_steps=self.config.num_iterations() * 5,  # decay every 5 epochs
-                decay_rate=0.9,  # 10% decay
-                staircase=True
+            tf.math.less(self.global_step_tensor, warmup_steps),
+            lambda: warmup_lr,  # Warmup phase
+            lambda: tf.cond(
+                tf.math.greater(tf.constant(stable_steps), self.global_step_tensor),
+                lambda: tf.constant(start_learning_rate),  # Stable phase
+                lambda: tf.train.exponential_decay(
+                    start_learning_rate,
+                    self.global_step_tensor - stable_steps,
+                    decay_steps=self.config.num_iterations() * 5,
+                    decay_rate=0.9,
+                    staircase=True
+                )  # Decay phase
             )
         )
 
@@ -127,10 +135,15 @@ class YOLO(ModelBase):
 
         optimizer = tf.train.AdamOptimizer(self.learning_rate)
 
+        # Gradient clipping to prevent exploding gradients
+        grads_and_vars = optimizer.compute_gradients(loss)
+        capped_grads_and_vars = [(tf.clip_by_value(grad, -5.0, 5.0), var)
+                                  for grad, var in grads_and_vars if grad is not None]
+
         # control_dependencies added cause of batch_norm
         update_ops = tf.get_collection(tf.GraphKeys.UPDATE_OPS)
-        train_op = optimizer.minimize(loss, global_step=self.global_step_tensor)
-        train_op = tf.group([train_op, update_ops])
+        with tf.control_dependencies(update_ops):
+            train_op = optimizer.apply_gradients(capped_grads_and_vars, global_step=self.global_step_tensor)
 
         return train_op
 
@@ -183,26 +196,21 @@ class YOLO(ModelBase):
             pred_size = pred[..., 2:4]
             label_size = label[..., 2:4]
 
-            # TODO: Add punishment?
-            # hack from darknet: box punishment - give higher weights to small boxes
-            box_loss_scale = 2. - (label_size[..., 0] * label_size[..., 1])
-            # box_loss_scale = tf.expand_dims(box_loss_scale, axis=-1)
+            # Box loss scale: give higher weights to small boxes (helps detect small objects better)
+            box_loss_scale = 2.0 - (label_size[..., 0:1] * label_size[..., 1:2])
 
             # inverting ground truth to match network output for gradient update (pred_size is transformed using exp)
-            pred_size = tf.math.log(pred_size)
-            label_size = tf.math.log(label_size)
-            # numerical stability cause of using log transform
-            label_size = tf.where(tf.math.is_inf(label_size), tf.zeros_like(label_size), label_size)
-            pred_size = tf.where(tf.math.is_inf(pred_size), tf.zeros_like(pred_size), pred_size)
+            pred_size = tf.math.log(tf.maximum(pred_size, 1e-9))  # Add epsilon for numerical stability
+            label_size = tf.math.log(tf.maximum(label_size, 1e-9))
 
-            # calculate loss for x,y
-            loss_cord = (cord_mask * tf.square(pred_cord - label_cord)) #* box_loss_scale
-            loss_cord = tf.reduce_sum(loss_cord, axis=[1, 2, 3, 4]) * lambda_cord # TODO: test if should delete lambda?
+            # calculate loss for x,y with box_loss_scale
+            loss_cord = cord_mask * tf.square(pred_cord - label_cord) * box_loss_scale
+            loss_cord = tf.reduce_sum(loss_cord, axis=[1, 2, 3, 4]) * lambda_cord
             loss_cord = tf.reduce_mean(loss_cord)
 
-            # calculate loss for w,h
-            loss_size = (cord_mask * tf.square(pred_size - label_size)) #* box_loss_scale
-            loss_size = tf.reduce_sum(loss_size, axis=[1, 2, 3, 4]) * lambda_cord # TODO: test if should delete lambda?
+            # calculate loss for w,h with box_loss_scale
+            loss_size = cord_mask * tf.square(pred_size - label_size) * box_loss_scale
+            loss_size = tf.reduce_sum(loss_size, axis=[1, 2, 3, 4]) * lambda_cord
             loss_size = tf.reduce_mean(loss_size)
 
         return loss_size, loss_cord

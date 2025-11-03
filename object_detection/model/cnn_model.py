@@ -17,12 +17,12 @@ class CNNModel(object):
             output = tf.keras.layers.Conv2D(filters=num_filter_1, kernel_size=kernel_1, padding='SAME')(input)
             #output = tf.keras.activations.relu(output)
             output = tf.keras.layers.LeakyReLU(alpha=0.1)(output)
-            print(f'InResConv1: {output.get_shape()}')
+            # print(f'InResConv1: {output.get_shape()}')
 
             output = tf.keras.layers.Conv2D(filters=num_filter_2, kernel_size=kernel_2, padding='SAME')(output)
             #output = tf.keras.activations.relu(output)
             output = tf.keras.layers.LeakyReLU(alpha=0.1)(output)
-            print(f'InResConv2: {output.get_shape()}')
+            # print(f'InResConv2: {output.get_shape()}')
 
             residual_output = input + output
 
@@ -60,8 +60,9 @@ class CNNModel(object):
             # output = tf.keras.layers.Conv2D(filters=num_filters, kernel_size=(filter_height, filter_width),
             #                                 strides=(stride_x, stride_y), padding=padding)(inputs)
 
+            # Use fused batch normalization for better performance (single GPU kernel call)
             batch_normed = tf.layers.batch_normalization(output, epsilon=0.001, scale=True,
-                                                         training=training, momentum=0.9)
+                                                         training=training, momentum=0.9, fused=True)
             # batch_normed = tf.keras.layers.BatchNormalization(momentum=0.9, renorm=True)(output, training=True)
 
             #output = tf.keras.activations.relu(batch_normed)
@@ -69,7 +70,8 @@ class CNNModel(object):
             #output = tf.keras.layers.LeakyReLU(alpha=0.1)(batch_normed)
             output = tf.keras.layers.LeakyReLU(alpha=0.1)(batch_normed)
 
-        print(f'Conv: {output.get_shape()}')
+        # Removed debug print to improve performance
+        # print(f'Conv: {output.get_shape()}')
 
         return output
 

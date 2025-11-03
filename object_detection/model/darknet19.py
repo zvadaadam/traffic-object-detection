@@ -14,7 +14,7 @@ class DarkNet19(CNNModel):
 
     def build_network(self, x, is_training):
 
-        print(f'Input: {x.get_shape()}')
+        # print(f'Input: {x.get_shape()}')
 
         conv = self.conv(x, filter_height=3, filter_width=3, num_filters=32,
                          stride_x=1, stride_y=1, padding='SAME', training=is_training, scope_name='conv1')
@@ -98,7 +98,7 @@ class DarkNet19(CNNModel):
                                          self.config.boxes_per_cell(),
                                          (5 + self.config.num_classes())])
 
-        print(f'Logit: {logits.get_shape()}')
+        # print(f'Logit: {logits.get_shape()}')
 
         return logits
 
